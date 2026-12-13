@@ -1,6 +1,6 @@
 # @nevermindzzt/dsh-manager-plugin
 
-![Version](https://img.shields.io/badge/version-v0.4.4-blue)
+![Version](https://img.shields.io/badge/version-v0.5.0-blue)
 ![Protocol](https://img.shields.io/badge/dsh--manager%20Protocol-v1-6f42c1)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -64,7 +64,7 @@
 ## 安装
 
 ```powershell
-dsh plugin --profile web add @nevermindzzt/dsh-manager-plugin@0.4.4
+dsh plugin --profile web add @nevermindzzt/dsh-manager-plugin@0.5.0
 ```
 
 安装后重启 dsh：

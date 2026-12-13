@@ -56,7 +56,7 @@ test("DSH 0.3.0 discovers named plugin Config and defaults", () => {
   assert.equal(typeof apply, "function");
   assert.deepEqual(inject, ["webServer", "connection"]);
   assert.equal(DSH_MANAGER_SETTINGS_ENTRY_ID, "dsh-manager-plugin");
-  assert.equal(pkg.version, "0.4.4");
+  assert.equal(pkg.version, "0.5.0");
   assert.equal(dshPluginManifest.version, pkg.version);
   assert.equal(packageLock.version, pkg.version);
   assert.equal(packageLock.packages[""].version, pkg.version);
