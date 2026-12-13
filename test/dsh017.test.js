@@ -8,7 +8,10 @@ import { runInNewContext } from "node:vm";
 import {
   apply,
   applyManagerAgent,
+  authenticatedStartupUrl,
+  authTokenFromEntries,
   Config,
+  createStartupUrlProvider,
   DSH_MANAGER_SETTINGS_ENTRY_ID,
   DSH_MANAGER_SETTINGS_ENTRY_PACKAGE_ID,
   DSH_MANAGER_SETTINGS_SCHEMA,
@@ -47,7 +50,7 @@ function serializedMeta(schema) {
   return json.refs[String(schema.uid)]?.meta || {};
 }
 
-test("DSH 0.2.2-rc.3 discovers named plugin Config and defaults", () => {
+test("DSH 0.3.0 discovers named plugin Config and defaults", () => {
   assert.equal(Config, DSH_MANAGER_SETTINGS_SCHEMA);
   assert.equal(name, "dsh-manager-plugin");
   assert.equal(typeof apply, "function");
@@ -58,7 +61,7 @@ test("DSH 0.2.2-rc.3 discovers named plugin Config and defaults", () => {
   assert.equal(packageLock.version, pkg.version);
   assert.equal(packageLock.packages[""].version, pkg.version);
   assert.deepEqual(packageLock.packages[""].engines, pkg.engines);
-  assert.equal(pkg.engines.dsh, ">=0.2.2-rc.3");
+  assert.equal(pkg.engines.dsh, ">=0.3.0-rc.1");
   assert.match(manifest, /id: dsh-manager-plugin/);
   const defaults = Object.fromEntries(
     Object.entries(DSH_MANAGER_SETTINGS_SCHEMA({}))
@@ -80,7 +83,7 @@ test("DSH 0.2.2-rc.3 discovers named plugin Config and defaults", () => {
   });
 });
 
-test("Manager bundle disables auto picker and pairs the Host browse backend with its Client flow", () => {
+test("Manager bundle disables auto picker and mounts only the Host browse backend", () => {
   assert.match(
     manifest,
     /- id: directory-picker\s+name: '@deepseek-ai\/dsh-host-directory-picker-auto'\s+disabled: true/,
@@ -89,9 +92,11 @@ test("Manager bundle disables auto picker and pairs the Host browse backend with
     manifest,
     /id: dsh-manager-directory-picker-browse-host\s+name: '@deepseek-ai\/dsh-host-directory-picker-browse'/,
   );
-  assert.match(
+  // DSH 0.3.0 registers both browser picker factories in dsh-web-app itself;
+  // re-inserting the client module would mount the same plugin twice.
+  assert.doesNotMatch(
     manifest,
-    /id: dsh-manager-directory-picker-browse-client\s+name: '@deepseek-ai\/dsh-client-ui-directory-picker-browse'/,
+    /@deepseek-ai\/dsh-client-ui-directory-picker-browse/,
   );
 });
 
@@ -439,12 +444,18 @@ test("RC2 package branding and ConfigForms client resolve scoped namespace", asy
   assert.ok(
     pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-primitives"),
   );
-  assert.ok(
+  // DSH 0.3.0 dropped these client packages; naming them would stall the
+  // module's load order.
+  assert.equal(
     pkg.dsh.client.inject.includes(
       "@deepseek-ai/dsh-client-ui-settings-plugins",
     ),
+    false,
   );
-  assert.ok(pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-runtime"));
+  assert.equal(
+    pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-runtime"),
+    false,
+  );
   assert.ok(pkg.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-slots"));
   assert.equal(pkg.exports["./client"], "./lib/client.js");
   assert.equal(pkg.files.includes("lib"), true);
@@ -684,7 +695,11 @@ test("settings updates rebuild the tunnel and preserve saved Agent credentials",
   }
   const ctx = {
     webServer: { port: 12345 },
-    connection: { authenticatedUrl: (baseUrl) => baseUrl },
+    entryUrlListeners: [],
+    on(event, listener) {
+      assert.equal(event, "webserver/entry-url");
+      this.entryUrlListeners.push(listener);
+    },
     inject(services, callback) {
       assert.deepEqual(services, ["settings"]);
       callback({
@@ -742,9 +757,16 @@ test("settings updates rebuild the tunnel and preserve saved Agent credentials",
     },
   };
   const pauseForSync = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const publishEntryUrl = () => {
+    for (const listener of ctx.entryUrlListeners)
+      listener("http://127.0.0.1:12345/", [
+        { label: "dsh web", url: "http://127.0.0.1:12345/?token=launch" },
+      ]);
+  };
   let dispose;
   try {
     dispose = applyManagerAgent(ctx, config, FakeTunnel, {});
+    publishEntryUrl();
     await pauseForSync();
     assert.equal(tunnels.length, 1);
     assert.equal(tunnels[0].options.serverUrl, saved.serverUrl);
@@ -841,7 +863,11 @@ test("direct access listener starts without a Manager URL and closes on plugin d
   }
   const ctx = {
     webServer: { port: 12345 },
-    connection: { authenticatedUrl: (baseUrl) => baseUrl + "?token=launch" },
+    entryUrlListeners: [],
+    on(event, listener) {
+      assert.equal(event, "webserver/entry-url");
+      this.entryUrlListeners.push(listener);
+    },
     inject(services, callback) {
       assert.deepEqual(services, ["settings"]);
       callback({
@@ -869,9 +895,16 @@ test("direct access listener starts without a Manager URL and closes on plugin d
     directAccessPassword: volatile("loopback-password"),
   };
   const pauseForSync = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const publishEntryUrl = () => {
+    for (const listener of ctx.entryUrlListeners)
+      listener("http://127.0.0.1:12345/", [
+        { label: "dsh web", url: "http://127.0.0.1:12345/?token=launch" },
+      ]);
+  };
   let dispose;
   try {
     dispose = applyManagerAgent(ctx, config, FakeTunnel, {}, FakeDirectServer);
+    publishEntryUrl();
     await pauseForSync();
     assert.equal(tunnels.length, 0);
     assert.equal(servers.length, 1);
@@ -881,7 +914,7 @@ test("direct access listener starts without a Manager URL and closes on plugin d
     assert.equal(servers[0].options.localOrigin, "http://127.0.0.1:12345");
     assert.equal(
       servers[0].options.startupUrl,
-      "http://127.0.0.1:12345?token=launch",
+      "http://127.0.0.1:12345/?token=launch",
     );
     await dispose();
     assert.equal(servers[0].closed, true);
@@ -889,4 +922,77 @@ test("direct access listener starts without a Manager URL and closes on plugin d
     await dispose?.();
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("DSH 0.3.0 launch token is read from the published entry URL", () => {
+  assert.equal(authTokenFromEntries(undefined), "");
+  assert.equal(authTokenFromEntries([]), "");
+  assert.equal(authTokenFromEntries([{ label: "dsh web" }]), "");
+  assert.equal(authTokenFromEntries([{ url: "not a url" }]), "");
+  assert.equal(
+    authTokenFromEntries([
+      { label: "plain", url: "https://public.example/ui/" },
+      {
+        label: "dsh web",
+        url: "https://public.example/ui/?token=launch-signal",
+        open: true,
+      },
+    ]),
+    "launch-signal",
+  );
+  // The published URL may carry a --public-url authority the Host cannot dial.
+  assert.equal(
+    authenticatedStartupUrl("http://127.0.0.1:3080", "launch-signal"),
+    "http://127.0.0.1:3080/?token=launch-signal",
+  );
+  assert.equal(authenticatedStartupUrl("http://127.0.0.1:3080/", ""), "");
+  assert.equal(authenticatedStartupUrl("not a url", "launch-signal"), "");
+});
+
+test("startup URL provider captures the token after the whole entry-url emit", async () => {
+  let observe;
+  let captures = 0;
+  const ctx = {
+    webServer: { port: 4321 },
+    on(event, listener) {
+      assert.equal(event, "webserver/entry-url");
+      observe = listener;
+    },
+  };
+  const provider = createStartupUrlProvider(ctx, {
+    waitMs: 60_000,
+    onCapture: () => captures++,
+  });
+  const entries = [];
+  // The Token plugin appends its signed entry after earlier listeners ran.
+  observe("https://public.example/", entries);
+  entries.push({
+    label: "dsh web",
+    url: "https://public.example/?token=launch-signal",
+    open: true,
+  });
+  await provider.ready();
+  assert.equal(captures, 1);
+  assert.equal(
+    provider.current(),
+    "http://127.0.0.1:4321/?token=launch-signal",
+  );
+  // The origin stays lazy so a port that settles later is still correct.
+  ctx.webServer.port = 9999;
+  assert.equal(
+    provider.current(),
+    "http://127.0.0.1:9999/?token=launch-signal",
+  );
+  provider.dispose();
+});
+
+test("startup URL provider settles without a token so the tunnel still starts", async () => {
+  const ctx = { webServer: { port: 4321 }, on() {} };
+  const provider = createStartupUrlProvider(ctx, { waitMs: 5 });
+  // The provider's own timer is unref'd so it never holds the process open.
+  const keepAlive = setTimeout(() => {}, 1000);
+  await provider.ready();
+  clearTimeout(keepAlive);
+  assert.equal(provider.current(), "");
+  provider.dispose();
 });

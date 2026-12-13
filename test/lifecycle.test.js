@@ -48,15 +48,25 @@ async function closeListener(server) {
 function harness(user = {}) {
   const ctx = new Context();
   let revision = 1;
-  ctx.provide("webServer", { port: 18080 });
-  ctx.provide("connection", {
-    authenticatedUrl: (origin) => origin + "/?token=lifecycle-test",
-  });
+  const webServer = { port: 18080 };
+  ctx.provide("webServer", webServer);
+  ctx.provide("connection", {});
   ctx.provide("settings", {
     describe: () => [{ ns: name, revision, user }],
   });
   return {
     ctx,
+    // DSH 0.3.0 publishes its authenticated entry URL after readiness; the
+    // plugin captures the launch token from it instead of connection.
+    publishEntryUrl() {
+      ctx.emit(webServer, "webserver/entry-url", "http://127.0.0.1:18080/", [
+        {
+          label: "dsh web",
+          url: "http://127.0.0.1:18080/?token=lifecycle-test",
+          open: true,
+        },
+      ]);
+    },
     update(patch) {
       Object.assign(user, patch);
       ctx.emit(settingsEvent, name, ++revision);
@@ -124,7 +134,7 @@ for (const discardReturn of [false, true]) {
       directAccessPort: port,
       onError: (error) => assert.fail(error.message),
     };
-    const { ctx, update, listeners } = harness();
+    const { ctx, update, listeners, publishEntryUrl } = harness();
     t.after(() => ctx.fiber.dispose());
     const plugin = {
       name,
@@ -137,6 +147,7 @@ for (const discardReturn of [false, true]) {
         : apply,
     };
     const fiber = await ctx.plugin(plugin, config);
+    publishEntryUrl();
     assert.ok(
       fiber
         .getEffects()
@@ -163,6 +174,7 @@ for (const discardReturn of [false, true]) {
       }
       if (generation < 2) await fiber.restart();
       else await fiber.dispose();
+      if (generation < 2) publishEntryUrl();
       assert.equal(tunnel.closed, true);
       assert.equal(tunnel.socket, null);
       assert.equal(tunnel.reconnectTimer, null);
@@ -210,7 +222,7 @@ test("Cordis disposal awaits an old listener hidden by a Settings replacement", 
       await super.close();
     }
   }
-  const { ctx, update, listeners } = harness();
+  const { ctx, update, listeners, publishEntryUrl } = harness();
   t.after(() => ctx.fiber.dispose());
   const fiber = await ctx.plugin((ctx) => {
     ctx.effect(() =>
@@ -228,6 +240,7 @@ test("Cordis disposal awaits an old listener hidden by a Settings replacement", 
       ),
     );
   });
+  publishEntryUrl();
   await waitFor(() => servers[0]?.started, "initial direct listener");
   const port = servers[0].port;
   update({ directAccessPort: port, directAccessPassword: "changed-password" });
@@ -278,7 +291,7 @@ test("helper cleanup is joinable and closes a startup race exactly once", async 
       await delay(10);
     }
   }
-  const { ctx } = harness();
+  const { ctx, publishEntryUrl } = harness();
   t.after(() => ctx.fiber.dispose());
   let cleanup;
   const fiber = await ctx.plugin((ctx) => {
@@ -296,6 +309,7 @@ test("helper cleanup is joinable and closes a startup race exactly once", async 
       return cleanup;
     });
   });
+  publishEntryUrl();
   await waitFor(() => servers.length, "in-flight start");
   const first = cleanup();
   assert.equal(cleanup(), first, "manual helper callers join the same promise");

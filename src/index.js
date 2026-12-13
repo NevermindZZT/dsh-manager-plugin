@@ -16,6 +16,13 @@ export const DSH_MANAGER_SETTINGS_ENTRY_IDS = Object.freeze([
 ]);
 const DEFAULT_AGENT_NAME = "dsh-plugin";
 const DEFAULT_INSTANCE_ID = "default";
+// DSH 0.3.0 no longer exposes `connection.authenticatedUrl`: the Token plugin
+// publishes the signed launch URL through `webserver/entry-url` once the Web
+// server is ready. Only its token query is needed here — the manager rebuilds
+// the loopback root it proxies to, because the published URL may carry a
+// `--public-url` authority this Host cannot dial.
+const AUTH_TOKEN_QUERY = "token";
+const STARTUP_URL_WAIT_MS = 4000;
 
 function volatile(schema) {
   return typeof schema.volatile === "function"
@@ -262,6 +269,105 @@ function writeState(file, value) {
   } catch {}
 }
 
+export function authTokenFromEntries(entries) {
+  if (!Array.isArray(entries)) return "";
+  for (const entry of entries) {
+    if (!entry || typeof entry.url !== "string") continue;
+    let url;
+    try {
+      url = new URL(entry.url);
+    } catch {
+      continue;
+    }
+    const token = url.searchParams.get(AUTH_TOKEN_QUERY);
+    if (token) return token;
+  }
+  return "";
+}
+
+export function authenticatedStartupUrl(origin, token) {
+  const value = String(token || "");
+  if (!value) return "";
+  let startup;
+  try {
+    startup = new URL(String(origin || ""));
+  } catch {
+    return "";
+  }
+  startup.pathname = "/";
+  startup.search = "";
+  startup.hash = "";
+  startup.searchParams.set(AUTH_TOKEN_QUERY, value);
+  return startup.href;
+}
+
+/**
+ * Capture the process launch token DSH publishes with `webserver/entry-url`.
+ * The URL is rebuilt from the current local origin because the Web server port
+ * is only final once that event fires. `ready()` resolves on the first capture
+ * or after `waitMs`, so a composition without the Token plugin neither blocks
+ * the tunnel nor the direct-access listener forever.
+ */
+export function createStartupUrlProvider(ctx, options = {}) {
+  const originOf =
+    typeof options.origin === "function"
+      ? options.origin
+      : () => "http://127.0.0.1:" + ctx.webServer.port;
+  const waitMs = Number.isFinite(options.waitMs)
+    ? Number(options.waitMs)
+    : STARTUP_URL_WAIT_MS;
+  const onCapture =
+    typeof options.onCapture === "function" ? options.onCapture : () => {};
+  let token = "";
+  let settled = false;
+  let timer = null;
+  let resolveReady;
+  const ready = new Promise((resolve) => {
+    resolveReady = resolve;
+  });
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    resolveReady();
+  };
+  const observe = (baseUrl, entries) => {
+    if (token) return;
+    // Every listener appends to this one list, and this listener may run before
+    // the Token plugin adds the signed entry; read the list after the whole
+    // emit completed.
+    queueMicrotask(() => {
+      if (token) return;
+      const captured = authTokenFromEntries(entries);
+      if (!captured) return;
+      token = captured;
+      settle();
+      onCapture();
+    });
+  };
+  // Cordis disposes this listener together with the plugin fiber.
+  ctx.on("webserver/entry-url", observe);
+  timer = setTimeout(settle, waitMs);
+  timer.unref?.();
+  return {
+    ready: () => ready,
+    current: () => {
+      if (!token) return "";
+      try {
+        return authenticatedStartupUrl(originOf(), token);
+      } catch {
+        return "";
+      }
+    },
+    dispose: () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      settle();
+    },
+  };
+}
+
 export function applyManagerAgent(
   ctx,
   config = {},
@@ -305,6 +411,13 @@ export function applyManagerAgent(
   let directGeneration = 0;
   let userConfig;
   let secretConfig = {};
+  // Assigned once scheduleSync exists; the capture may arrive before then only
+  // through a synchronous replay, which Cordis does not perform.
+  let onStartupUrlCaptured = () => {};
+  const startupUrls = createStartupUrlProvider(ctx, {
+    origin: () => "http://127.0.0.1:" + ctx.webServer.port,
+    onCapture: () => onStartupUrlCaptured(),
+  });
 
   const syncDirectAccess = (settings) => {
     const previousSettings = lastDirectSettings;
@@ -328,6 +441,13 @@ export function applyManagerAgent(
       if (disposed || generation !== directGeneration || !settings.enabled)
         return;
       const localOrigin = "http://127.0.0.1:" + ctx.webServer.port;
+      const startupUrl = startupUrls.current();
+      if (!startupUrl) {
+        console.warn(
+          "[dsh-manager-plugin] direct access is waiting for the DSH authenticated entry URL",
+        );
+        return;
+      }
       let nextServer;
       try {
         nextServer = new DirectServer({
@@ -336,7 +456,7 @@ export function applyManagerAgent(
           password: settings.password,
           passwordConfigured: settings.passwordConfigured,
           localOrigin,
-          startupUrl: ctx.connection.authenticatedUrl(localOrigin),
+          startupUrl,
           onError: (error) => {
             if (disposed || generation !== directGeneration) return;
             console.error(
@@ -387,7 +507,10 @@ export function applyManagerAgent(
     // This listener is independent of the outbound Manager connection.
     syncDirectAccess(directSettings);
 
-    const settingsKey = JSON.stringify(settingsSnapshot);
+    const startupUrl = startupUrls.current();
+    // A late launch token rebuilds the transport so the Manager browser can
+    // still bootstrap its login.
+    const settingsKey = JSON.stringify({ ...settingsSnapshot, startupUrl });
     if (settingsKey === lastSettingsKey) return;
     lastSettingsKey = settingsKey;
     const generation = ++syncGeneration;
@@ -451,9 +574,7 @@ export function applyManagerAgent(
       instanceId: settingsSnapshot.instanceId,
       pluginVersion: config.pluginVersion || "0.4.4",
       localOrigin: "http://127.0.0.1:" + ctx.webServer.port,
-      startupUrl: ctx.connection.authenticatedUrl(
-        "http://127.0.0.1:" + ctx.webServer.port,
-      ),
+      startupUrl: startupUrl || undefined,
       onEnrollment: (result) => {
         if (disposed || generation !== syncGeneration || tunnel !== localTunnel)
           return;
@@ -493,10 +614,16 @@ export function applyManagerAgent(
     syncTimer = setTimeout(() => {
       syncTimer = null;
       syncScheduled = false;
-      if (!disposed) syncTunnel();
+      if (disposed) return;
+      // DSH publishes the authenticated entry URL after readiness. Waiting for
+      // it keeps the first tunnel and listener from starting without one.
+      void startupUrls.ready().then(() => {
+        if (!disposed) syncTunnel();
+      });
     }, 0);
     syncTimer.unref?.();
   };
+  onStartupUrlCaptured = scheduleSync;
 
   listenForSettingsUpdates(ctx, (currentUserConfig, currentSecretConfig) => {
     userConfig = currentUserConfig;
@@ -509,6 +636,7 @@ export function applyManagerAgent(
     disposed = true;
     syncGeneration++;
     directGeneration++;
+    startupUrls.dispose();
     clearTimeout(syncTimer);
     syncTimer = null;
     syncScheduled = false;

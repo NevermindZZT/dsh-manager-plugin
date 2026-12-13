@@ -6,6 +6,68 @@ const BUNDLE_ID = "@nevermindzzt/dsh-manager-plugin";
 const ENTRY_IDS = [ENTRY_ID, BUNDLE_ID];
 export const name = BUNDLE_ID;
 export const inject = ["slots"];
+// DSH 0.3.0 registers both picking surfaces in `dsh-web-app`, but the adaptive
+// chooser's browser face owns the workspace directory flows. The manager bundle
+// disables that chooser (the Host would otherwise mount an OS dialog remote
+// browsers cannot see), so it owns those flows and pins the in-app browse
+// surface, mirroring the chooser's own `browse` branch.
+const BROWSE_SURFACE = "directory.browser.web";
+const DIRECTORY_FLOW_HOLES = [
+  "conversation.hero.workspace.directoryFlow",
+  "sidebar.workspaces.directoryFlow",
+  "workspace.picker.directoryFlow",
+];
+
+function renderPickedSurface(renderFactorySlot, surface, owner) {
+  return renderFactorySlot(surface, owner, { fallback: null });
+}
+
+function DirectoryFlow(props) {
+  const {
+    renderFactorySlot,
+    surface,
+    open,
+    busy,
+    onPicked,
+    onCancel,
+    onError,
+  } = props;
+  return renderPickedSurface(renderFactorySlot, surface, {
+    open,
+    busy,
+    onPicked,
+    onCancel,
+    onError,
+  });
+}
+
+function DirectoryFlowOutlet(props) {
+  const { open, busy, onPicked, onCancel, onError, renderFactorySlot } = props;
+  return renderPickedSurface(renderFactorySlot, "directory.browser", {
+    open,
+    busy,
+    onPicked,
+    onCancel,
+    onError,
+  });
+}
+
+function* registerDirectoryFlows(slots) {
+  yield slots.registerFactory(
+    {
+      name: "directory.browser",
+      scope: "root",
+      inject: () => ({ surface: BROWSE_SURFACE }),
+    },
+    DirectoryFlow,
+  );
+  for (const hole of DIRECTORY_FLOW_HOLES) {
+    yield slots.inject(hole, () =>
+      slots.register({ name: hole }, DirectoryFlowOutlet),
+    );
+  }
+}
+
 const isChinese =
   typeof navigator !== "undefined" &&
   String(navigator.language || "")
@@ -351,6 +413,9 @@ function ManagerSettingsCard(props) {
 }
 
 export function apply(ctx) {
+  if (ctx.slots !== undefined)
+    for (const registration of registerDirectoryFlows(ctx.slots))
+      void registration;
   ctx.inject(["configForms"], (client) => {
     const forms = client.configForms;
     if (
