@@ -464,6 +464,21 @@ test("buffered HTTP proxy response respects configured byte limit", async () => 
   }
 });
 
+test("default relay buffers cover the 64 MiB Manager attachment payload limit", async () => {
+  const tunnel = new ManagerTunnel({
+    serverUrl: "http://127.0.0.1:1",
+    localOrigin: "http://127.0.0.1:1",
+  });
+  try {
+    const limit = 64 * 1024 * 1024;
+    assert.equal(tunnel.maxBufferedResponseBytes, limit);
+    assert.equal(tunnel.maxStreamRequestBytes, limit);
+    assert.equal(tunnel.maxBufferedStreamRequestBytes, limit);
+  } finally {
+    await tunnel.close();
+  }
+});
+
 test("DSH startup bootstrap and authenticated WebSocket Cookie pass through the plugin", async () => {
   let bootstrapTokenSeen = false;
   let websocketCookie = "";

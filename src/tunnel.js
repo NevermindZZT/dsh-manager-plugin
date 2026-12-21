@@ -15,10 +15,14 @@ function tunnelClosedError() {
 const proxyRequestTimeoutMs = 5 * 60 * 1000;
 const maxStreamChunkBytes = 64 * 1024;
 const defaultMaxProxyRequests = 16;
-const defaultMaxBufferedResponseBytes = 32 * 1024 * 1024;
-const defaultMaxStreamRequestBytes = 64 * 1024 * 1024;
+// Manager allows one proxied attachment payload up to 64 MiB. Keep the
+// in-memory relay buffers at that ceiling so an upload or download is not
+// rejected by the plugin before Manager's own limit is reached.
+const defaultMaxAttachmentPayloadBytes = 64 * 1024 * 1024;
+const defaultMaxBufferedResponseBytes = defaultMaxAttachmentPayloadBytes;
+const defaultMaxStreamRequestBytes = defaultMaxAttachmentPayloadBytes;
 const defaultMaxStreamRequestChunkBytes = 64 * 1024;
-const defaultMaxBufferedStreamRequestBytes = 32 * 1024 * 1024;
+const defaultMaxBufferedStreamRequestBytes = defaultMaxAttachmentPayloadBytes;
 const defaultMaxQueuedOutboundFrames = 512;
 const defaultMaxQueuedOutboundBytes = 64 * 1024 * 1024;
 const outboundPriorities = ["critical", "interactive", "bulk"];
