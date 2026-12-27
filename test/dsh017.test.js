@@ -56,7 +56,7 @@ test("DSH 0.3.0 discovers named plugin Config and defaults", () => {
   assert.equal(typeof apply, "function");
   assert.deepEqual(inject, ["webServer", "connection"]);
   assert.equal(DSH_MANAGER_SETTINGS_ENTRY_ID, "dsh-manager-plugin");
-  assert.equal(pkg.version, "0.5.0");
+  assert.equal(pkg.version, "0.6.0");
   assert.equal(dshPluginManifest.version, pkg.version);
   assert.equal(packageLock.version, pkg.version);
   assert.equal(packageLock.packages[""].version, pkg.version);
@@ -652,6 +652,126 @@ test("RC2 package branding and ConfigForms client resolve scoped namespace", asy
   ]);
   for (const dispose of disposers) dispose?.();
   assert.equal(formModel.disposed, true);
+});
+
+test("client fills all four workspace directory flows and tolerates DSH 0.3 slots", () => {
+  const clientBundle = fs.readFileSync(
+    path.join(packageRoot, "lib", "client.js"),
+    "utf8",
+  );
+  let definition;
+  runInNewContext(clientBundle, {
+    navigator: { language: "en-US" },
+    window: {
+      __ModuleLoader__: {
+        load(value) {
+          definition = value;
+        },
+      },
+    },
+  });
+  const clientPlugin = definition.factory((id) => {
+    if (id === "react/jsx-runtime") return { jsx() {}, jsxs() {} };
+    if (id === "@deepseek-ai/dsh-client-ui-primitives")
+      return { settingsTextField: (field) => ({ field }) };
+    throw new Error("unexpected client dependency: " + id);
+  });
+
+  const applyWithSlots = (declaredHoles) => {
+    const factories = [];
+    const registrations = [];
+    const injectedHoles = [];
+    let injectedServices;
+    const slots = {
+      registerFactory(options, component) {
+        factories.push({ options, component });
+        return () => {};
+      },
+      inject(hole, register) {
+        injectedHoles.push(hole);
+        return declaredHoles.has(hole) ? register() : () => {};
+      },
+      register(metadata, component) {
+        registrations.push({ metadata, component });
+        return () => {};
+      },
+    };
+    clientPlugin.apply({
+      slots,
+      inject(services) {
+        injectedServices = Array.from(services);
+      },
+    });
+    return { factories, registrations, injectedHoles, injectedServices };
+  };
+
+  const allHoles = [
+    "conversation.hero.workspace.directoryFlow",
+    "sidebar.workspaces.directoryFlow",
+    "workspace.picker.directoryFlow",
+    "workspace.dialogs.directoryFlow",
+  ];
+  const current = applyWithSlots(new Set(allHoles));
+  assert.deepEqual(current.injectedHoles, allHoles);
+  assert.deepEqual(current.injectedServices, ["configForms"]);
+  assert.equal(current.factories.length, 1);
+  assert.equal(current.factories[0].options.name, "directory.browser");
+  assert.equal(current.factories[0].options.scope, "root");
+  const factoryInject = current.factories[0].options.inject();
+  assert.equal(factoryInject.surface, "directory.browser.web");
+  assert.deepEqual(
+    Array.from(current.registrations, (entry) => entry.metadata.name),
+    allHoles,
+  );
+
+  const owner = {
+    open: true,
+    busy: false,
+    onPicked() {},
+    onCancel() {},
+    onError() {},
+  };
+  const assertOwnerProps = (props) => {
+    assert.deepEqual(Object.keys(props).sort(), Object.keys(owner).sort());
+    for (const key of Object.keys(owner)) assert.equal(props[key], owner[key]);
+  };
+  for (const { component } of current.registrations) {
+    const calls = [];
+    const rendered = component({
+      ...owner,
+      renderFactorySlot(surface, props, options) {
+        calls.push({ surface, props, options });
+        return "directory-flow";
+      },
+    });
+    assert.equal(rendered, "directory-flow");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].surface, "directory.browser");
+    assert.equal(calls[0].options.fallback, null);
+    assertOwnerProps(calls[0].props);
+  }
+  const factoryCalls = [];
+  const factoryRendered = current.factories[0].component({
+    ...owner,
+    surface: factoryInject.surface,
+    renderFactorySlot(surface, props, options) {
+      factoryCalls.push({ surface, props, options });
+      return "browse-flow";
+    },
+  });
+  assert.equal(factoryRendered, "browse-flow");
+  assert.equal(factoryCalls.length, 1);
+  assert.equal(factoryCalls[0].surface, "directory.browser.web");
+  assert.equal(factoryCalls[0].options.fallback, null);
+  assertOwnerProps(factoryCalls[0].props);
+
+  const legacy = applyWithSlots(new Set(allHoles.slice(0, 3)));
+  assert.deepEqual(legacy.injectedHoles, allHoles);
+  assert.equal(legacy.registrations.length, 3);
+  assert.deepEqual(
+    legacy.registrations.map((entry) => entry.metadata.name),
+    allHoles.slice(0, 3),
+  );
 });
 
 test("settings updates rebuild the tunnel and preserve saved Agent credentials", async () => {

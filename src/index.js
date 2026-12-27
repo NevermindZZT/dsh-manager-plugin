@@ -572,7 +572,7 @@ export function applyManagerAgent(
       },
       name: settingsSnapshot.name,
       instanceId: settingsSnapshot.instanceId,
-      pluginVersion: config.pluginVersion || "0.5.0",
+      pluginVersion: config.pluginVersion || "0.6.0",
       localOrigin: "http://127.0.0.1:" + ctx.webServer.port,
       startupUrl: startupUrl || undefined,
       onEnrollment: (result) => {

@@ -6,16 +6,18 @@ const BUNDLE_ID = "@nevermindzzt/dsh-manager-plugin";
 const ENTRY_IDS = [ENTRY_ID, BUNDLE_ID];
 export const name = BUNDLE_ID;
 export const inject = ["slots"];
-// DSH 0.3.0 registers both picking surfaces in `dsh-web-app`, but the adaptive
-// chooser's browser face owns the workspace directory flows. The manager bundle
-// disables that chooser (the Host would otherwise mount an OS dialog remote
-// browsers cannot see), so it owns those flows and pins the in-app browse
-// surface, mirroring the chooser's own `browse` branch.
+// DSH 0.3.0 and 0.4.0 register both picking surfaces in `dsh-web-app`, but the
+// adaptive chooser's browser face owns the workspace directory flows. The
+// manager bundle disables that chooser (the Host would otherwise mount an OS
+// dialog remote browsers cannot see), so it owns those flows and pins the
+// in-app browse surface, mirroring the chooser's own `browse` branch. DSH
+// 0.4.0 adds `workspace.dialogs.directoryFlow` for Edit workspace > Add folder.
 const BROWSE_SURFACE = "directory.browser.web";
 const DIRECTORY_FLOW_HOLES = [
   "conversation.hero.workspace.directoryFlow",
   "sidebar.workspaces.directoryFlow",
   "workspace.picker.directoryFlow",
+  "workspace.dialogs.directoryFlow",
 ];
 
 function renderPickedSurface(renderFactorySlot, surface, owner) {

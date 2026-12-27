@@ -433,7 +433,7 @@ export class ManagerTunnel {
           name: this.options.name || "dsh-plugin",
           agentType: "dsh-plugin",
           agentVersion: process.version,
-          pluginVersion: this.options.pluginVersion || "0.5.0",
+          pluginVersion: this.options.pluginVersion || "0.6.0",
           capabilities: this.capabilities,
           instances: [this.instance()],
         });

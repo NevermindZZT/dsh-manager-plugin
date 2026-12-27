@@ -1,10 +1,16 @@
 # @nevermindzzt/dsh-manager-plugin
 
-![Version](https://img.shields.io/badge/version-v0.5.0-blue)
+![Version](https://img.shields.io/badge/version-v0.6.0-blue)
 ![Protocol](https://img.shields.io/badge/dsh--manager%20Protocol-v1-6f42c1)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 本版本最低适配 DSH `0.3.0-rc.1`：插件以命名导出 `name`、`Config`、`inject`、`apply`，使 DSH loader 的 module namespace 保留 Config schema；认证入口 URL 改为从 `webserver/entry-url` 事件读取 launch token，因为 `connection.authenticatedUrl` 已随 DSH 0.3.0 移除；client 端通过 `configForms.get/whileServed` 和 `plugins.bundle.config` slot 渲染设置卡片。Manager bundle 同时将工作区目录选择器固定为 Host browse 后端，并由本插件 client 端补齐工作区目录入口，避免回环代理把远程请求误判为本机原生文件选择器。未被 DSH user layer 覆盖的 Manager URL、Agent 名称和实例 ID 会显示当前 environment/local-state 有效值；显式 DSH user overrides 优先。字段使用 volatile schema，`pairingCode` 使用 `secret` role 并以 write-only 控件保存。Host-side `describe({ redactSecrets: true })` 只把非敏感 user overrides 交给隧道配置解析；配对码仅从 volatile Config/受保护的本地状态读取，不放入 descriptor user data。settings 更新按 `settings/document-updated(ns, revision)` 处理并忽略重复或过期 revision；不再使用旧 `settingsScope` / `settings.plugin.item` API。DSH 插件列表显示名称来自 `locale/<lang>.json` 的 `meta.title`，图标来自 `package.json` 的相对 `icon` 文件；`dsh.patch.yml` 中的 `name` 仍保留为实际模块 specifier。
+
+## 0.6.0 DSH 0.4.0 compatibility
+
+- Register `workspace.dialogs.directoryFlow`, the fourth workspace directory-flow hole added by DSH 0.4.0, so the “Add folder” action in the Edit workspace dialog opens the plugin's in-app directory browser.
+- Keep the existing browse-only picker routing for Manager-proxied sessions; DSH 0.4.0 still resolves its adaptive picker from Host facts with no runtime override.
+- Keep `engines.dsh` at `>=0.3.0-rc.1` so one release continues to support both DSH 0.3.0 and 0.4.0.
 
 ## 0.5.0 DSH 0.3.0 compatibility
 
@@ -69,7 +75,7 @@
 ## 安装
 
 ```powershell
-dsh plugin --profile web add @nevermindzzt/dsh-manager-plugin@0.5.0
+dsh plugin --profile web add @nevermindzzt/dsh-manager-plugin@0.6.0
 ```
 
 安装后重启 dsh：
@@ -150,7 +156,7 @@ DSH_MANAGER_INSTANCE_ID=default
 
 ## DSH Web bootstrap
 
-DSH Web UI 只接受启动时打印的一次性 `GET /?token=...`，成功后颁发 Cookie 并重定向到 `/`。插件通过 `ctx.connection.authenticatedUrl()` 得到启动 URL，但只把它保存在当前进程内存中：
+DSH Web UI 只接受启动时打印的一次性 `GET /?token=...`，成功后颁发 Cookie 并重定向到 `/`。插件监听 `webserver/entry-url` 事件，从 DSH 发布的入口 URL 中读取启动 token，但只把它保存在当前进程内存中：
 
 1. manager 对新的 `/dsh/<session>/` 根请求发送 `bootstrap:true`；
 2. 插件才访问内存中的 startup URL；
@@ -175,7 +181,7 @@ npm install
 npm test
 ```
 
-测试覆盖 HTTP manager transport、enrollment 生命周期、DSH 0.1.7 Config defaults/volatile/secret metadata、旧 saved-state 回退、ConfigForms 更新触发隧道重建、DSH startup bootstrap、Set-Cookie、gzip、二进制/流式 HTTP 和 authenticated WebSocket Cookie forwarding。
+测试覆盖 HTTP manager transport、enrollment 生命周期、DSH 0.1.7 Config defaults/volatile/secret metadata、旧 saved-state 回退、ConfigForms 更新触发隧道重建、DSH 0.3/0.4 目录流注册、DSH startup bootstrap、Set-Cookie、gzip、二进制/流式 HTTP 和 authenticated WebSocket Cookie forwarding。
 
 ## 相关项目
 
